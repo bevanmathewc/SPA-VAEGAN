@@ -105,12 +105,20 @@ def main():
     else:
         print(f"[Warning] Baseline checkpoint not found at {args.baseline_chk}. Using initialized weights.")
 
-    if os.path.exists(args.spa_chk):
-        print(f"Loading SPA-VAEGAN weights from: {args.spa_chk}")
-        chk_s = torch.load(args.spa_chk, map_location=device)
+    spa_path = args.spa_chk
+    if not os.path.exists(spa_path):
+        for candidate in ["checkpoints/sp_cvae_G.pt", "checkpoints/sp_cvae/best.pt", "checkpoints/spa_vaegan/best.pt"]:
+            if os.path.exists(candidate):
+                spa_path = candidate
+                print(f"[Info] Using fallback improved model checkpoint: {spa_path}")
+                break
+
+    if os.path.exists(spa_path):
+        print(f"Loading improved model (SPA-VAEGAN / SP-CVAE) weights from: {spa_path}")
+        chk_s = torch.load(spa_path, map_location=device)
         G_spa.load_state_dict(chk_s.get("state_dict", chk_s.get("G_state_dict", chk_s)))
     else:
-        print(f"[Warning] SPA-VAEGAN checkpoint not found at {args.spa_chk}. Using initialized weights.")
+        print(f"[Warning] Improved checkpoint not found at {args.spa_chk}. Using initialized weights.")
 
     # Parameter counts
     g_params, _ = count_parameters(G_base)

@@ -53,8 +53,8 @@ class AdaptiveWeightTracker:
 
     def __init__(
         self,
-        delta: float = 0.1,
-        lambda_max: float = 1000.0,
+        delta: float = 0.05,
+        lambda_max: float = 0.05,
         eps: float = 1e-8
     ):
         self.delta = delta

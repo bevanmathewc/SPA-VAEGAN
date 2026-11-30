@@ -38,17 +38,36 @@ def get_device():
 @st.cache_resource
 def get_model(model_name: str, device_str: str):
     dev = torch.device(device_str)
+    path = ""
+    loaded_source = ""
+    
     if model_name == "spa_vaegan":
-        path = "checkpoints/spa_vaegan_G.pt"
-        if not os.path.exists(path):
-            path = "checkpoints/spa_vaegan/best.pt"
+        candidates = [
+            "checkpoints/spa_vaegan_G.pt",
+            "checkpoints/spa_vaegan/best.pt",
+            "checkpoints/sp_cvae_G.pt",
+            "checkpoints/sp_cvae/best.pt",
+            "checkpoints/cvae_baseline_G.pt",
+            "checkpoints/baseline/best.pt"
+        ]
+        path = next((p for p in candidates if os.path.exists(p)), "")
+    elif model_name == "sp_cvae":
+        candidates = [
+            "checkpoints/sp_cvae_G.pt",
+            "checkpoints/sp_cvae/best.pt",
+            "checkpoints/cvae_baseline_G.pt",
+            "checkpoints/baseline/best.pt"
+        ]
+        path = next((p for p in candidates if os.path.exists(p)), "")
     elif model_name == "baseline":
-        path = "checkpoints/cvae_baseline_G.pt"
-        if not os.path.exists(path):
-            path = "checkpoints/baseline/best.pt"
-    else:
-        path = ""
-    return load_model(path, device=device_str)
+        candidates = [
+            "checkpoints/cvae_baseline_G.pt",
+            "checkpoints/baseline/best.pt"
+        ]
+        path = next((p for p in candidates if os.path.exists(p)), "")
+    
+    model = load_model(path, device=device_str)
+    return model, path
 
 
 # -----------------------------------------------------------------------------
@@ -60,13 +79,21 @@ st.sidebar.info(f"**Execution Device:** `{device.type.upper()}`")
 
 model_choice = st.sidebar.selectbox(
     "Select Model:",
-    options=["spa_vaegan", "baseline", "bicubic"],
+    options=["sp_cvae", "spa_vaegan", "baseline", "bicubic"],
     format_func=lambda x: {
-        "spa_vaegan": "🌟 SPA-VAEGAN (Proposed)",
-        "baseline": "📉 Baseline CVAE",
+        "sp_cvae": "✨ SP-CVAE (Edge-Preserving CVAE)",
+        "spa_vaegan": "🌟 SPA-VAEGAN (Proposed Adversarial)",
+        "baseline": "📉 Baseline CVAE (L1 + KL)",
         "bicubic": "📐 Bicubic Interpolation"
     }[x]
 )
+
+if model_choice != "bicubic":
+    _, resolved_chk = get_model(model_choice, device.type)
+    if resolved_chk:
+        st.sidebar.success(f"**Loaded Weights:** `{resolved_chk}`")
+    else:
+        st.sidebar.warning("⚠️ No trained checkpoint found. Operating in random-weight demonstration mode.")
 
 st.sidebar.markdown("---")
 st.sidebar.markdown("### 🧩 Tiled Inference")
@@ -143,7 +170,7 @@ if uploaded_file is not None:
                         elapsed_ms = (time.perf_counter() - t0) * 1000.0
                         sr_np = np.array(sr_img)
                     else:
-                        model = get_model(model_choice, device.type)
+                        model, _ = get_model(model_choice, device.type)
                         sr_np, elapsed_ms = upscale_tiled(
                             model,
                             img_np,

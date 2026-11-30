@@ -133,12 +133,33 @@ class TestSPAVAEGAN(unittest.TestCase):
         l_rec = F.l1_loss(sr, hr)
         l_adv = -self.D(sr, lr_up).mean()
 
-        tracker = AdaptiveWeightTracker(delta=0.1, lambda_max=1000.0)
+        tracker = AdaptiveWeightTracker(delta=0.05, lambda_max=0.05)
         lam, raw, n_rec, n_adv = tracker.step(l_rec, l_adv, self.G.dec.last.weight)
 
         self.assertGreater(lam, 0.0, "Lambda must be strictly positive")
-        self.assertLessEqual(lam, 1000.0, "Lambda exceeded maximum threshold")
+        self.assertLessEqual(lam, 0.05, "Lambda exceeded maximum threshold")
         self.assertTrue(np.isfinite(lam), "Lambda is non-finite")
+
+    def test_sp_cvae_optimization(self):
+        """Test non-adversarial Structure-Preserving CVAE loss and gradient flow."""
+        sobel = SobelEdge().to(self.device)
+        lr = torch.rand(2, 3, 64, 64, device=self.device)
+        hr = torch.rand(2, 3, 256, 256, device=self.device)
+
+        opt = torch.optim.Adam(self.G.parameters(), lr=1e-4)
+        opt.zero_grad()
+
+        sr, mu, logvar = self.G(lr, hr)
+        l_pix = F.l1_loss(sr, hr)
+        l_edge = edge_loss(sobel, sr, hr)
+        l_kl = kl_loss(mu, logvar)
+        loss = l_pix + 0.5 * l_edge + 0.001 * l_kl
+
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(self.G.parameters(), max_norm=5.0)
+        opt.step()
+
+        self.assertTrue(torch.isfinite(loss).item(), "SP-CVAE loss is non-finite")
 
 
 if __name__ == "__main__":

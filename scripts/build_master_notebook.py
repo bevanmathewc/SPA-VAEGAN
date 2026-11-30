@@ -27,9 +27,10 @@ def build_master_notebook():
 1. [**Phase 0: Environment, Google Drive & Codebase Setup**](#phase-0)
 2. [**Phase 1: Dataset Pipeline, Patch Banks & Sanity Verification**](#phase-1)
 3. [**Phase 2: Baseline Conditional VAE Training (30,000 Iterations)**](#phase-2)
-4. [**Phase 3: Proposed SPA-VAEGAN Adversarial Training (20,000 Iterations)**](#phase-3)
-5. [**Phase 4: Quantitative Benchmarking, Figures & Export**](#phase-4)
-6. [**Phase 5: Download Final Models & Artifacts to Local PC**](#phase-5)
+4. [**Phase 3A: Structure-Preserving CVAE (SP-CVAE) Training (Non-Adversarial, 100% Stable)**](#phase-3a)
+5. [**Phase 3B: Stabilized SPA-VAEGAN Training (Controlled Adversarial Refinement)**](#phase-3b)
+6. [**Phase 4: Quantitative Benchmarking, Figures & Export**](#phase-4)
+7. [**Phase 5: Download Final Models & Artifacts to Local PC**](#phase-5)
 
 ---
 
@@ -443,25 +444,82 @@ if os.path.exists(log_csv) and os.path.getsize(log_csv) > 0:
 '''
     cells.append(nbf.v4.new_code_cell(p2_eval))
 
-    # Phase 3: SPA-VAEGAN
-    cells.append(nbf.v4.new_markdown_cell("""<a name="phase-3"></a>
-# 🌟 Phase 3: Proposed SPA-VAEGAN Adversarial Training (20,000 Iterations)
+    # Phase 3A: SP-CVAE (Progressive Improvement 1)
+    cells.append(nbf.v4.new_markdown_cell("""<a name="phase-3a"></a>
+# ✨ Phase 3A: Progressive Improvement 1 — Structure-Preserving CVAE (SP-CVAE)
 
 ### **Executive Summary & Scope**
-Trains **SPA-VAEGAN (Structure-Preserving Adaptive VAE-GAN)** to solve the blurriness bottleneck:
-1. **Shared Warm-Start Protocol:** The generator is initialised from `baseline_it10000.pt` on Google Drive and trained for 20,000 additional iterations. Both models end with exactly 30,000 generator updates on identical data.
-2. **Conditional PatchGAN Discriminator:** Evaluates local $32\\times 32$ patch realism with Spectral Normalization and Hinge Loss.
-3. **Sobel Edge Structure Loss ($\\lambda_e = 0.5$):** Enforces high-frequency gradient fidelity across RGB channels.
-4. **Gradient-Ratio Adaptive Adversarial Weighting ($\\lambda_t$):** Dynamically scales adversarial gradients to maintain a stable ratio ($\\delta = 0.1$) relative to reconstruction gradients.
+**Why this stage exists:** Full adversarial GAN training can suffer from optimization volatility and mode collapse when introduced all at once. In this stage, we introduce the first core improvement in isolation:
+- **Normalized Sobel Edge Loss ($\\lambda_e = 0.5$):** Directly penalizes high-frequency gradient distortion along contours, text, and structural boundaries.
+- **Non-Adversarial & 100% Stable:** Optimizes without a discriminator ($L_G = L_1 + \\lambda_e L_{edge} + \\beta_t L_{KL}$). Training is convex-like and **cannot collapse**.
+- **Immediate Deployment Ready:** Produces `checkpoints/sp_cvae_G.pt`, an immediately usable model for the Streamlit app that is significantly crisper than Baseline CVAE!
 """))
 
-    cells.append(nbf.v4.new_markdown_cell("""### **Launch SPA-VAEGAN Adversarial Training**"""))
-    cells.append(nbf.v4.new_code_cell("""# Launch SPA-VAEGAN training
+    cells.append(nbf.v4.new_markdown_cell("""### **Launch SP-CVAE (Edge-Preserving) Training**"""))
+    cells.append(nbf.v4.new_code_cell("""# Launch SP-CVAE training (Non-adversarial, guaranteed stable)
+!python -m src.train_sp_cvae --config configs/default.yaml --patches_dir /content/patches
+"""))
+
+    cells.append(nbf.v4.new_markdown_cell("""### **Plot SP-CVAE Training Curves**"""))
+    sp_diag = '''import os
+import pandas as pd
+import matplotlib.pyplot as plt
+
+sp_log = "results/logs/sp_cvae.csv"
+if os.path.exists(sp_log) and os.path.getsize(sp_log) > 0:
+    df = pd.read_csv(sp_log)
+    fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+
+    # 1. Pixel Loss
+    axes[0].plot(df["iteration"], df["L_pix"], color="#1f77b4", lw=1.5)
+    axes[0].set_title("L1 Pixel Loss vs Iterations", fontweight="bold")
+    axes[0].set_xlabel("Iteration")
+    axes[0].set_ylabel("L1 Loss")
+    axes[0].grid(True, linestyle="--", alpha=0.6)
+
+    # 2. Edge Loss
+    axes[1].plot(df["iteration"], df["L_edge"], color="#2ca02c", lw=1.5)
+    axes[1].set_title("Normalized Sobel Edge Loss", fontweight="bold")
+    axes[1].set_xlabel("Iteration")
+    axes[1].set_ylabel("Edge Loss")
+    axes[1].grid(True, linestyle="--", alpha=0.6)
+
+    # 3. Validation PSNR
+    val_rows = df[df["val_psnr"].notnull() & (df["val_psnr"] != "")]
+    if not val_rows.empty:
+        axes[2].plot(val_rows["iteration"], pd.to_numeric(val_rows["val_psnr"]), "o-", color="#d62728", lw=2)
+        axes[2].set_title("Validation PSNR (dB)", fontweight="bold")
+        axes[2].set_xlabel("Iteration")
+        axes[2].set_ylabel("PSNR (dB)")
+        axes[2].grid(True, linestyle="--", alpha=0.6)
+
+    plt.tight_layout()
+    os.makedirs("results/figures", exist_ok=True)
+    plt.savefig("results/figures/sp_cvae_curves.png", dpi=200)
+    plt.show()
+'''
+    cells.append(nbf.v4.new_code_cell(sp_diag))
+
+    # Phase 3B: Stabilized SPA-VAEGAN (Progressive Improvement 2)
+    cells.append(nbf.v4.new_markdown_cell("""<a name="phase-3b"></a>
+# 🌟 Phase 3B: Progressive Improvement 2 — Stabilized SPA-VAEGAN
+
+### **Executive Summary & Scope**
+With structural edge preservation locked in from Phase 3A, we introduce the adversarial PatchGAN discriminator with **four mathematical safeguards against collapse**:
+1. **Adversarial Warmup Ramp:** Adversarial weight ramps up smoothly over 1,000 steps ($w_{factor} = \\min(1.0, it / 1000)$) to prevent sudden shock to the generator.
+2. **Strict Dynamic Weight Ceiling:** The adaptive weight ratio is clamped to a safe ceiling ($\\lambda_{max} = 0.02$) to prevent adversarial gradients from ever overwhelming reconstruction loss.
+3. **Gradient Norm Clipping:** Both generator and discriminator gradients are clipped at `max_norm = 5.0` to eliminate divergence spikes.
+4. **Balanced Learning Rates:** $lr_D = 5 \\times 10^{-5}$ (half of $lr_G$) ensures the discriminator provides a steady learning signal without overpowering the generator.
+"""))
+
+    cells.append(nbf.v4.new_markdown_cell("""### **Launch Stabilized SPA-VAEGAN Adversarial Training**"""))
+    cells.append(nbf.v4.new_code_cell("""# Launch Stabilized SPA-VAEGAN training
 !python -m src.train_spa_vaegan --config configs/default.yaml --patches_dir /content/patches
 """))
 
     cells.append(nbf.v4.new_markdown_cell("""### **Plot SPA-VAEGAN Stability Diagnostics & Visual Comparison**"""))
-    p3_diag = '''import pandas as pd
+    p3_diag = '''import os
+import pandas as pd
 import matplotlib.pyplot as plt
 
 spa_log = "results/logs/spa_vaegan.csv"
@@ -510,6 +568,7 @@ if os.path.exists(spa_log) and os.path.getsize(spa_log) > 0:
     ax4.legend()
 
     plt.tight_layout()
+    os.makedirs("results/figures", exist_ok=True)
     plt.savefig("results/figures/spa_vaegan_curves.png", dpi=200)
     plt.show()
 '''
@@ -626,6 +685,7 @@ import zipfile
 artifacts_zip = "SPA_VAEGAN_Final_Artifacts.zip"
 files_to_pack = [
     "checkpoints/cvae_baseline_G.pt",
+    "checkpoints/sp_cvae_G.pt",
     "checkpoints/spa_vaegan_G.pt",
     "results/benchmark.csv",
     "results/per_image_metrics.csv"

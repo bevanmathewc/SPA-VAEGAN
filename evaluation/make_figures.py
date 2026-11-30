@@ -53,6 +53,12 @@ def generate_comparison_figures(
     G_base = CVAE().to(dev).eval()
     G_spa = CVAE().to(dev).eval()
 
+    if not os.path.exists(spa_chk):
+        for candidate in ["checkpoints/sp_cvae_G.pt", "checkpoints/sp_cvae/best.pt", "checkpoints/spa_vaegan/best.pt"]:
+            if os.path.exists(candidate):
+                spa_chk = candidate
+                break
+
     if os.path.exists(baseline_chk):
         chk_b = torch.load(baseline_chk, map_location=dev)
         G_base.load_state_dict(chk_b.get("state_dict", chk_b.get("G_state_dict", chk_b)))

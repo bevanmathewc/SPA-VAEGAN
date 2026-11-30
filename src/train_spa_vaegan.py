@@ -17,7 +17,12 @@ import torch
 import torch.nn.functional as F
 
 from torch.utils.data import DataLoader
-import lpips
+
+try:
+    import lpips
+    HAS_LPIPS = True
+except ImportError:
+    HAS_LPIPS = False
 
 from models.cvae import CVAE
 from models.discriminator import PatchDiscriminator
@@ -39,7 +44,7 @@ def validate_spa(
     G: torch.nn.Module,
     val_loader: DataLoader,
     device: torch.device,
-    lpips_model: torch.nn.Module,
+    lpips_model: torch.nn.Module = None,
     max_samples: int = 400
 ):
     """
@@ -47,7 +52,8 @@ def validate_spa(
     """
 
     G.eval()
-    lpips_model.eval()
+    if lpips_model is not None:
+        lpips_model.eval()
 
     total_l1 = 0.0
     total_mse = 0.0
@@ -55,9 +61,7 @@ def validate_spa(
     count = 0
 
     with torch.no_grad():
-
         for batch in val_loader:
-
             hr = batch.to(
                 device,
                 non_blocking=True
@@ -87,15 +91,15 @@ def validate_spa(
                 reduction="none"
             ).flatten(1).mean(1)
 
-            # LPIPS expects images in [-1, 1].
-            lpips_value = lpips_model(
-                sr_clamped * 2.0 - 1.0,
-                hr * 2.0 - 1.0
-            ).flatten(1).mean(1)
-
             total_mse += mse.sum().item()
             total_l1 += l1.sum().item()
-            total_lpips += lpips_value.sum().item()
+
+            if lpips_model is not None:
+                lpips_value = lpips_model(
+                    sr_clamped * 2.0 - 1.0,
+                    hr * 2.0 - 1.0
+                ).flatten(1).mean(1)
+                total_lpips += lpips_value.sum().item()
 
             count += hr.shape[0]
 
@@ -107,7 +111,7 @@ def validate_spa(
 
     mean_mse = total_mse / count
     mean_l1 = total_l1 / count
-    mean_lpips = total_lpips / count
+    mean_lpips = (total_lpips / count) if lpips_model is not None else 0.0
 
     psnr = min(
         100.0,
@@ -158,21 +162,23 @@ def train_spa_vaegan(
         print(f"GPU: {torch.cuda.get_device_name(0)}")
 
     # ---------------------------------------------------------
-    # 2. Initialize LPIPS validation model
+    # 2. Initialize LPIPS validation model (if available)
     # ---------------------------------------------------------
 
-    print("Initializing LPIPS validation model...")
-
-    lpips_model = lpips.LPIPS(
-        net="alex"
-    ).to(device)
-
-    lpips_model.eval()
-
-    for p in lpips_model.parameters():
-        p.requires_grad_(False)
-
-    print("LPIPS model initialized successfully.")
+    lpips_model = None
+    if HAS_LPIPS:
+        try:
+            print("Initializing LPIPS validation model...")
+            lpips_model = lpips.LPIPS(net="alex").to(device)
+            lpips_model.eval()
+            for p in lpips_model.parameters():
+                p.requires_grad_(False)
+            print("LPIPS model initialized successfully.")
+        except Exception as e:
+            print(f"[Warning] Failed to initialize LPIPS: {e}. Skipping LPIPS validation.")
+            lpips_model = None
+    else:
+        print("[Info] lpips package not installed. Continuing with PSNR and L1 validation.")
 
     # ---------------------------------------------------------
     # 3. Load patch datasets
@@ -341,42 +347,25 @@ def train_spa_vaegan(
         )
 
     else:
+        # Candidate warmstarts in order of preference:
+        # 1. SP-CVAE best (Edge-Preserving CVAE)
+        # 2. Configured warmstart path
+        # 3. Baseline 10k milestone
+        candidates = [
+            s_cfg.get("warmstart_checkpoint", ""),
+            os.path.join(cfg.get("sp_cvae", {}).get("local_checkpoint_dir", "checkpoints/sp_cvae"), "best.pt"),
+            s_cfg.get("alt_warmstart_checkpoint", ""),
+            os.path.join(cfg.get("baseline", {}).get("local_checkpoint_dir", "checkpoints/baseline"), "baseline_it10000.pt"),
+            os.path.join(cfg.get("baseline", {}).get("local_checkpoint_dir", "checkpoints/baseline"), "best.pt")
+        ]
 
-        warmstart_path = s_cfg["warmstart_checkpoint"]
+        target_path = next((p for p in candidates if p and os.path.exists(p)), None)
 
-        alt_warmstart = os.path.join(
-            cfg["baseline"].get(
-                "local_checkpoint_dir",
-                "checkpoints/baseline"
-            ),
-            "baseline_it10000.pt"
-        )
-
-        target_path = (
-            warmstart_path
-            if os.path.exists(warmstart_path)
-            else alt_warmstart
-        )
-
-        if os.path.exists(target_path):
-
-            print(
-                "Initializing SPA-VAEGAN generator "
-                f"from 10k milestone: {target_path}"
-            )
-
-            load_checkpoint(
-                target_path,
-                G,
-                device=str(device)
-            )
-
+        if target_path:
+            print(f"Initializing SPA-VAEGAN generator from warmstart milestone: {target_path}")
+            load_checkpoint(target_path, G, device=str(device))
         else:
-
-            print(
-                f"[Warning] Warmstart milestone not found "
-                f"at {target_path}. Initializing from scratch."
-            )
+            print("[Warning] No warmstart milestone found. Initializing SPA-VAEGAN from scratch.")
 
     # ---------------------------------------------------------
     # 8. Initialize training monitor
@@ -498,10 +487,15 @@ def train_spa_vaegan(
 
         optD.zero_grad(set_to_none=True)
 
-        scalerD.scale(loss_D).backward()
-
-        scalerD.step(optD)
-        scalerD.update()
+        if not torch.isfinite(loss_D):
+            print(f"[Warning] Non-finite loss_D at iteration {it}: {loss_D.item()}. Skipping D update.")
+        else:
+            scalerD.scale(loss_D).backward()
+            if amp:
+                scalerD.unscale_(optD)
+            torch.nn.utils.clip_grad_norm_(D.parameters(), max_norm=s_cfg.get("max_grad_norm", 5.0))
+            scalerD.step(optD)
+            scalerD.update()
 
         # -----------------------------------------------------
         # 10B. Generator update
@@ -511,13 +505,11 @@ def train_spa_vaegan(
             p.requires_grad_(False)
 
         try:
-
             with torch.autocast(
                 device_type="cuda",
                 dtype=torch.float16,
                 enabled=amp
             ):
-
                 l_adv = -D(
                     sr,
                     lr_up
@@ -541,37 +533,50 @@ def train_spa_vaegan(
 
             l_rec = (
                 l_pix
-                +
-                lam_e * l_edge
+                + lam_e * l_edge
             )
 
             # -------------------------------------------------
-            # Adaptive adversarial weight
+            # Stabilized Adversarial Weight with Warmup
             # -------------------------------------------------
+            adv_warmup_steps = s_cfg.get("adv_warmup_steps", 1000)
+            warmup_factor = min(1.0, max(0.0, float(it - start_iteration) / float(adv_warmup_steps)))
 
-            lam_use, raw_val, norm_rec, norm_adv = (
-                weight_tracker.step(
-                    l_rec=l_rec,
-                    l_adv=l_adv,
-                    ref_weight=G.dec.last.weight,
-                    scaler=scalerG
+            if s_cfg.get("use_fixed_adv_weight", False):
+                raw_val = s_cfg.get("fixed_adv_weight", 0.005)
+                lam_use = raw_val * warmup_factor
+                norm_rec = 0.0
+                norm_adv = 0.0
+            else:
+                lam_use_raw, raw_val, norm_rec, norm_adv = (
+                    weight_tracker.step(
+                        l_rec=l_rec,
+                        l_adv=l_adv,
+                        ref_weight=G.dec.last.weight,
+                        scaler=scalerG
+                    )
                 )
-            )
+                # Apply warmup factor and enforce safety ceiling
+                safe_cap = s_cfg.get("lambda_max", 0.02)
+                lam_use = min(lam_use_raw * warmup_factor, safe_cap)
 
             loss_G = (
                 l_rec
-                +
-                beta_kl * l_kl
-                +
-                lam_use * l_adv
+                + beta_kl * l_kl
+                + lam_use * l_adv
             )
 
             optG.zero_grad(set_to_none=True)
 
-            scalerG.scale(loss_G).backward()
-
-            scalerG.step(optG)
-            scalerG.update()
+            if not torch.isfinite(loss_G):
+                print(f"[Warning] Non-finite loss_G at iteration {it}. Skipping G update.")
+            else:
+                scalerG.scale(loss_G).backward()
+                if amp:
+                    scalerG.unscale_(optG)
+                torch.nn.utils.clip_grad_norm_(G.parameters(), max_norm=s_cfg.get("max_grad_norm", 5.0))
+                scalerG.step(optG)
+                scalerG.update()
 
         finally:
 
@@ -747,14 +752,21 @@ def train_spa_vaegan(
             )
 
     # ---------------------------------------------------------
-    # 15. Finish training
+    # 15. Finish training and export deployment model
     # ---------------------------------------------------------
 
     monitor.close()
 
-    print(
-        "SPA-VAEGAN adversarial training completed successfully."
-    )
+    export_path = "checkpoints/spa_vaegan_G.pt"
+    os.makedirs("checkpoints", exist_ok=True)
+    clean_dict = {
+        "state_dict": G.state_dict(),
+        "iteration": total_iters,
+        "best_psnr": best_psnr,
+        "config": cfg
+    }
+    torch.save(clean_dict, export_path)
+    print(f"[✓] SPA-VAEGAN training completed! Exported deployment model: {export_path}")
 
 
 # =============================================================

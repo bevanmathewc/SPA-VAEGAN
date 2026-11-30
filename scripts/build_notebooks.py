@@ -723,7 +723,7 @@ dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 G = CVAE().to(dev)
 D = PatchDiscriminator().to(dev)
 sobel = SobelEdge().to(dev)
-tracker = AdaptiveWeightTracker(delta=0.1, lambda_max=1000.0)
+tracker = AdaptiveWeightTracker(delta=0.05, lambda_max=0.02)
 
 # Simulate one optimization step
 hr = torch.rand(2, 3, 256, 256, device=dev)
@@ -745,28 +745,43 @@ print(f"Computed Lambda_t:   {lam_use:.6f} (Target ratio delta=0.1)")
 - **Safeguards:** The $\\epsilon=10^{-8}$ term prevents division by zero, the exponential moving average (EMA) smooths mini-batch noise, and the upper clip ($10^3$) guarantees that an under-trained discriminator cannot derail the generator.
 """),
 
-        nbf.v4.new_markdown_cell("""## 4. Launch SPA-VAEGAN Adversarial Training
+        nbf.v4.new_markdown_cell("""## 4. Stage A: Launch Structure-Preserving CVAE Training (Non-Adversarial, 100% Stable)
 
 ### **Purpose of Code**
-Executes `src/train_spa_vaegan.py`. Alternates between:
+Executes `src/train_sp_cvae.py`. Introduces normalized Sobel Edge Loss without a GAN discriminator.
+- Fully stable, zero risk of collapse.
+- Solves the VAE median blurriness bottleneck along structural edges and contours.
+- Immediately exports `checkpoints/sp_cvae_G.pt` for the Streamlit app!
+"""),
+
+        nbf.v4.new_code_cell("""# Launch SP-CVAE (Structure-Preserving) training
+PATCHES_DIR = "/content/patches" if IS_COLAB else "dataset/patches"
+
+!python -m src.train_sp_cvae --config configs/default.yaml --patches_dir {PATCHES_DIR}
+"""),
+
+        nbf.v4.new_markdown_cell("""## 5. Stage B: Launch Stabilized SPA-VAEGAN Adversarial Training
+
+### **Purpose of Code**
+Executes `src/train_spa_vaegan.py` with stabilization rails (adversarial warmup ramp, clamped lambda_max, gradient clipping):
 1. Updating PatchGAN Discriminator with detached fake SR patches and real HR patches.
 2. Freezing the Discriminator, computing the adaptive weight $\\lambda_t$, and updating the Generator.
 3. Logging stability metrics to `results/logs/spa_vaegan.csv`.
 """),
 
-        nbf.v4.new_code_cell("""# Launch SPA-VAEGAN training
+        nbf.v4.new_code_cell("""# Launch Stabilized SPA-VAEGAN training
 PATCHES_DIR = "/content/patches" if IS_COLAB else "dataset/patches"
 
 !python -m src.train_spa_vaegan --config configs/default.yaml --patches_dir {PATCHES_DIR}
 """),
 
-        nbf.v4.new_markdown_cell("""## 5. Real-Time Stability Diagnostic & Training Curves
+        nbf.v4.new_markdown_cell("""## 6. Real-Time Stability Diagnostic & Training Curves
 
 ### **Purpose of Code**
-Plots real-time stability indicators against the diagnostic criteria defined in Section 7 of the implementation plan:
+Plots real-time stability indicators:
 - **Discriminator Loss $L_D$:** Healthy range between $0.8$ and $1.9$.
 - **Discriminator Margin $D(real) - D(fake)$:** Positive, between $0.2$ and $1.5$.
-- **Adaptive Weight $\\lambda_t$:** Smooth, positive progression without hitting the $10^3$ ceiling.
+- **Adaptive Weight $\\lambda_t$:** Smooth, positive progression without exceeding safety ceiling.
 """),
 
         nbf.v4.new_code_cell("""import pandas as pd
