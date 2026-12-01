@@ -121,6 +121,14 @@ st.sidebar.markdown(f"- **Max Input Resolution:** `{max_dim}x{max_dim}`")
 st.sidebar.markdown("- **Scale Factor:** `4x`")
 st.sidebar.markdown("- **Supported Formats:** JPG, JPEG, PNG (≤10 MB)")
 
+def render_stretched_image(image):
+    """Displays an image stretched to column width without deprecation warnings."""
+    try:
+        st.image(image, width="stretch")
+    except Exception:
+        st.image(image, use_container_width=True)
+
+
 # -----------------------------------------------------------------------------
 # Main Interface
 # -----------------------------------------------------------------------------
@@ -170,7 +178,7 @@ if uploaded_file is not None:
         with col_orig:
             st.markdown("#### Input Image (Nearest-Neighbor 4× Preview)")
             # Show original enlarged with nearest-neighbor to avoid interpolation smoothing
-            st.image(img.resize((orig_w * 4, orig_h * 4), Image.NEAREST), use_column_width=True)
+            render_stretched_image(img.resize((orig_w * 4, orig_h * 4), Image.NEAREST))
 
         with col_enhance:
             st.markdown("#### Enhanced Output (4× Super-Resolution)")
@@ -196,7 +204,7 @@ if uploaded_file is not None:
                         sr_img = Image.fromarray(sr_np)
 
                     out_h, out_w, _ = sr_np.shape
-                    st.image(sr_img, use_column_width=True)
+                    render_stretched_image(sr_img)
                     st.success(f"Enhanced in **{elapsed_ms:.1f} ms** | Output Resolution: **{out_w} × {out_h}** px")
 
                     # Download button
