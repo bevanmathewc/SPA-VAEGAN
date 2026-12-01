@@ -66,7 +66,7 @@ The improved model is wrapped in **ImageEnhance AI** (`app/app.py`), a Streamlit
 
 ![ImageEnhance AI Streamlit App running SP-CVAE 4x Super-Resolution](results/figures/app_enhancement_demo.png)
 
-*Screenshot captured from the live Streamlit app (`http://localhost:8501`) loading `checkpoints/sp_cvae_G.pt`. Uploading the $64\times 64$ geometric edge test pattern (`app/assets/sample.png`) produces a crisp, anti-aliased $256\times 256$ super-resolved output in **714.5 ms** on CPU compared to the pixelated Nearest-Neighbor $4\times$ preview, complete with a lossless PNG download button.*
+*Screenshot captured from the live Streamlit app (`http://localhost:8501`) loading `checkpoints/sp_cvae_G.pt`. Uploading the 64 X 64 geometric edge test pattern (`app/assets/sample.png`) produces a crisp, anti-aliased 256 X 256 super-resolved output in **714.5 ms** on CPU compared to the pixelated Nearest-Neighbor 4X preview, complete with a lossless PNG download button.*
 
 ---
 
