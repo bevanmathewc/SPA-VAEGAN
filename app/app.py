@@ -5,7 +5,18 @@ Streamlit Web Application: ImageEnhance AI – Powered by SPA-VAEGAN
 
 import io
 import os
+import sys
 import time
+
+# Ensure repository root is at sys.path[0] when launched via `streamlit run app/app.py`
+APP_DIR = os.path.abspath(os.path.dirname(__file__))
+REPO_ROOT = os.path.abspath(os.path.join(APP_DIR, ".."))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+elif sys.path[0] != REPO_ROOT:
+    sys.path.remove(REPO_ROOT)
+    sys.path.insert(0, REPO_ROOT)
+
 import numpy as np
 from PIL import Image
 import streamlit as st
@@ -37,35 +48,38 @@ def get_device():
 
 @st.cache_resource
 def get_model(model_name: str, device_str: str):
-    dev = torch.device(device_str)
+    def resolve_ckpt(candidates):
+        for rel in candidates:
+            if os.path.exists(rel):
+                return rel
+            abs_p = os.path.join(REPO_ROOT, rel)
+            if os.path.exists(abs_p):
+                return abs_p
+        return ""
+
     path = ""
-    loaded_source = ""
-    
     if model_name == "spa_vaegan":
-        candidates = [
+        path = resolve_ckpt([
             "checkpoints/spa_vaegan_G.pt",
             "checkpoints/spa_vaegan/best.pt",
             "checkpoints/sp_cvae_G.pt",
             "checkpoints/sp_cvae/best.pt",
             "checkpoints/cvae_baseline_G.pt",
             "checkpoints/baseline/best.pt"
-        ]
-        path = next((p for p in candidates if os.path.exists(p)), "")
+        ])
     elif model_name == "sp_cvae":
-        candidates = [
+        path = resolve_ckpt([
             "checkpoints/sp_cvae_G.pt",
             "checkpoints/sp_cvae/best.pt",
             "checkpoints/cvae_baseline_G.pt",
             "checkpoints/baseline/best.pt"
-        ]
-        path = next((p for p in candidates if os.path.exists(p)), "")
+        ])
     elif model_name == "baseline":
-        candidates = [
+        path = resolve_ckpt([
             "checkpoints/cvae_baseline_G.pt",
             "checkpoints/baseline/best.pt"
-        ]
-        path = next((p for p in candidates if os.path.exists(p)), "")
-    
+        ])
+
     model = load_model(path, device=device_str)
     return model, path
 
