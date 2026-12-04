@@ -3,7 +3,6 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![PyTorch 2.0+](https://img.shields.io/badge/PyTorch-2.0+-ee4c2c.svg)](https://pytorch.org/)
 [![Streamlit App](https://img.shields.io/badge/Streamlit-App-FF4B4B.svg)](https://streamlit.io/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 An end-to-end deep generative framework designed to overcome the classical **blurriness limitation of Variational Autoencoders (VAEs)** in $4\times$ Single Image Super-Resolution ($64\times 64 \to 256\times 256$), wrapped in an interactive **ImageEnhance AI** Streamlit web application for practical photo and asset restoration.
 
