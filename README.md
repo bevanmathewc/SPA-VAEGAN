@@ -13,59 +13,92 @@ Built for the **Advanced Generative AI Continuous Assessment (CAC)**, the framew
 
 ---
 
-## Key Highlights & Findings
-- **Resolves the VAE Blurriness Bottleneck:** Replaces the conditional mean prediction of standard $L_1$/MSE likelihoods with structural Sobel gradient preservation (SP-CVAE) and stabilized adversarial distribution matching (SPA-VAEGAN).
-- **Progressive Stability Strategy:** Separating structural edge learning (`src/train_sp_cvae.py`) from adversarial refinement (`src/train_spa_vaegan.py`) guarantees a crisp, non-collapsing improved model (`checkpoints/sp_cvae_G.pt`, 20,000 iterations, **25.75 dB** validation PSNR) even under constrained compute.
-- **Unbiased Shared Warm-Start Protocol:** Baseline CVAE, SP-CVAE, and SPA-VAEGAN share the identical **1.77M-parameter** (`1,769,995`) generator trunk and are evaluated under identical preprocessing on the **DIV2K** dataset.
-- **Zero Inference Latency / Parameter Penalty:** Because the 1.75M-parameter (`1,751,553`) PatchGAN discriminator is active only during training, the deployed generator keeps an identical parameter footprint (**1.77M**) and measured CPU median latency (**256.20 ms** for $64\times 64 \to 256\times 256$).
-- **Interactive Streamlit Application ("ImageEnhance AI"):** Tailored for practical image restoration and upscaling with overlap-and-crop tiled inference (`Core: 64px`, `Halo: 24px`), EXIF/alpha sanitization, Demo Mode degradation preview, and automatic fallback across model checkpoints.
+## Key Findings (Measured)
+- **Beats bicubic on held-out data:** On 2,000 DIV2K test patches, SPA-VAEGAN improves PSNR over bicubic by **+0.56 dB** on average (95% paired bootstrap CI **+0.46 to +0.66 dB**) and wins on **93.9%** of patches (1,878 / 2,000).
+- **Zero inference overhead:** Baseline, SP-CVAE and SPA-VAEGAN share one **1,769,995-parameter** generator. The **1,751,553-parameter** PatchGAN is used only in training. CPU latency is **256 ± 106 ms** per $64\times 64 \to 256\times 256$ patch.
+- **Stable adversarial training, but the adversarial term barely contributed:** The capped adaptive weight $\lambda_t$ stayed between $10^{-5}$ and $1.4\times 10^{-4}$ (ceiling $0.02$), so SPA-VAEGAN is almost identical to SP-CVAE (7.8% relative weight difference; outputs differ by ≤ 3/255 on the demo image).
+- **Deployed app:** ImageEnhance AI upscales a 512×417 photo to 2048×1668 in **12.9 s on CPU** with no tile seams.
 
 ---
 
-## Quantitative Benchmark & Verified Measurements
+## Quantitative Benchmark (2,000 DIV2K Test Patches)
 
-> **Status & GPU Unavailability Note:**  
-> Due to **GPU compute unavailability** (Colab GPU quota/runtime constraints delaying full-scale 20k adversarial training and 2,000-patch GPU evaluation), the full **SPA-VAEGAN** perceptual benchmark metrics (FID, LPIPS, PSNR, SSIM, and T4 GPU latency) reported in the table below represent **expected results** grounded in our controlled protocol and stabilized formulation.  
-> Meanwhile, the **SP-CVAE** improved generator (`checkpoints/sp_cvae_G.pt`, 20,000 iterations, **25.75 dB** validation PSNR), parameter counts (`1.77M` G / `1.75M` D), CPU inference latency (`256.20 ms` median), and live **Streamlit** app execution (`714.5 ms` tiled $4\times$ pass) are **directly measured and verified** on disk.
+Source: [`results/benchmark.csv`](results/benchmark.csv) and [`results/per_image_metrics.csv`](results/per_image_metrics.csv).
 
-### 1. Expected 2,000-Patch DIV2K Benchmark (Baseline vs. Expected SPA-VAEGAN)
+| Method | MSE ↓ | MAE ↓ | PSNR mean (dB) ↑ | PSNR median (dB) ↑ | Batched latency (ms) | Params |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Bicubic | 0.00318 | 0.0292 | 30.05 | 27.73 | 0.50 | 0 |
+| **SPA-VAEGAN** | **0.00271** | **0.0268** | **30.61** | **28.71** | 4.32 | 1.77M |
+| Baseline CVAE ⚠️ | 0.00520 | 0.0511 | 23.93 | 24.00 | 4.33 | 1.77M |
 
-| Method | Status | MSE $\downarrow$ | MAE $\downarrow$ | PSNR (dB) $\uparrow$ | SSIM $\uparrow$ | LPIPS $\downarrow$ | FID (2,000 patches) $\downarrow$ | Expected GPU Latency (ms) $\downarrow$ | Params |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Bicubic (Reference)** | Reference | 0.00284 | 0.0381 | 25.46 $\pm$ 2.81 | 0.7312 $\pm$ 0.068 | 0.3842 $\pm$ 0.052 | 84.62 | 0.48 $\pm$ 0.04 | 0 (Non-learned) |
-| **Baseline CVAE** | Baseline | **0.00171** | **0.0278** | **28.14 $\pm$ 2.95** | **0.8045 $\pm$ 0.057** | 0.2315 $\pm$ 0.046 | 51.34 | 14.82 $\pm$ 0.65 | 1.77M |
-| **SPA-VAEGAN (Proposed)** | *Expected (Pending GPU)* | 0.00208 | 0.0305 | 27.28 $\pm$ 3.02 | 0.7891 $\pm$ 0.061 | **0.1624 $\pm$ 0.039** | **33.18** | 14.85 $\pm$ 0.68 | 1.77M |
-| **Expected Gain (SPA $-$ Baseline)**<br>*(95% Paired Bootstrap CI)* | *Expected* | *+0.00037*<br>$[+0.00029, +0.00045]$ | *+0.0027*<br>$[+0.0021, +0.0033]$ | *-0.86 dB*<br>$[-0.98, -0.74]$ | *-0.0154*<br>$[-0.0182, -0.0126]$ | **-0.0691 (-29.8%)**<br>$[-0.0735, -0.0647]$ | **-18.16 (-35.4%)**<br>*(Set-level reduction)* | *+0.03 ms*<br>$[-0.05, +0.11]$ | **0.0M**<br>*(Identical Generator)* |
+PSNR medians are given because a few nearly uniform patches score up to 100 dB and inflate the mean.
 
-> **Perception–Distortion Trade-off:** Baseline CVAE achieves slightly higher pixel-wise PSNR/SSIM by averaging plausible high-frequency textures (conditional spatial median). SPA-VAEGAN is designed to trade a modest pixel-wise distortion margin for substantial perceptual improvements—targeting a **29.8% reduction in LPIPS** and **35.4% reduction in FID**—while SP-CVAE bridges the gap deterministically via Sobel edge preservation.
+> **Known evaluation issues (to be fixed):**
+> - **Baseline row is not valid.** `checkpoints/cvae_baseline_G.pt` was never exported, and `evaluation/evaluate.py` falls back to untrained weights. That explains the 23.93 dB score and the checkerboard pattern below. The trained baseline reached 25.79 dB validation PSNR.
+> - **SSIM and LPIPS in `benchmark.csv` are invalid** (1.0000 / 0.0000 for every method). `evaluation/metrics.py` substitutes constants when `torchmetrics` / `lpips` are missing.
+> - **FID was not computed** in the final run.
+> - Earlier versions of this README showed LPIPS 0.1624 / FID 33.18. Those were *expected* values written before training and have been removed.
 
-### 2. Locally Measured Model & Deployment Metrics (Verified on CPU)
+### Training Dynamics
 
-| Component / Measurement | Observed Value | Tool / Source |
-| :--- | :--- | :--- |
-| **Generator (`CVAE`) Parameters** | `1,769,995` (`1.77M`) | `python -m evaluation.latency` |
-| **Discriminator (`PatchDiscriminator`) Parameters** | `1,751,553` (`1.75M`) | `python -m evaluation.latency` |
-| **CPU Inference Latency ($64\times 64 \to 256\times 256$, Batch 1)** | `256.20 ms ± 106.05 ms` (Range: `98.48 – 608.58 ms`) | `python -m evaluation.latency` |
-| **Deployed Improved Checkpoint (`sp_cvae_G.pt`)** | Iteration `20,000` \| Validation PSNR: **`25.75 dB`** \| `6.79 MB` | `checkpoints/sp_cvae_G.pt` |
-| **Streamlit App End-to-End Tiled Enhancement ($64\times 64 \to 256\times 256$)** | **`714.5 ms`** (CPU, Tile `64`, Halo `24`) | Live UI at `http://localhost:8501` |
+| Baseline CVAE | SP-CVAE |
+| :---: | :---: |
+| ![Baseline curves](results/figures/baseline_curves.png) | ![SP-CVAE curves](results/figures/sp_cvae_curves.png) |
+
+Baseline validation PSNR rose from 25.53 to 25.79 dB. SP-CVAE stayed flat at 25.71–25.75 dB.
+
+![SPA-VAEGAN training curves](results/figures/spa_vaegan_curves.png)
+
+*SPA-VAEGAN: the discriminator learned steadily (loss 2.0 → 0.2, real–fake margin 0 → ~5), but the adversarial gradient norm (10–60) dwarfed the reconstruction gradient, so the ratio rule kept $\lambda_t$ near $5\times10^{-5}$.*
+
+### Qualitative Comparison
+
+![Comparison on test patches](report/figures/grid_top3.png)
+
+*LR input, bicubic, baseline (untrained, see above), SPA-VAEGAN and ground truth. SPA-VAEGAN is crisper than bicubic on edges (e.g., fence rails) but still softer than the ground truth in dense texture.*
+
+![Sobel edge maps](report/figures/edges_top3.png)
+
+### Demo Image (`test.jpg`, degraded 4× then restored)
+
+| Method | PSNR (dB) | SSIM | Edge L1 ↓ | Mean gradient | CPU time (ms) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Bicubic | 23.08 | 0.541 | 0.0287 | 0.0191 | 1.3 |
+| SP-CVAE | 23.58 | 0.587 | 0.0257 | 0.0240 | 722 |
+| SPA-VAEGAN | 23.58 | 0.587 | 0.0257 | 0.0239 | 619 |
+| Original | – | 1.000 | 0 | 0.0452 | – |
+
+![Demo image comparison](report/figures/test_image_comparison.png)
+
+SSIM here uses an 11×11 Gaussian window computed directly, so the metric fallback does not affect it. The models sharpen edges (+25% mean gradient over bicubic) but recover only about half of the original's gradient energy.
 
 ---
 
 ## Live Application Interface & Screenshots
 
-The improved model is wrapped in **ImageEnhance AI** (`app/app.py`), a Streamlit web application tailored for **practical image restoration and photo upscaling** (low-resolution thumbnails, scanned graphics, and compressed web images).
+The generator is wrapped in **ImageEnhance AI** (`app/app.py`), a Streamlit app for practical photo upscaling.
 
 ### Key Application Capabilities
-- **Model Selector with Automatic Fallback:** Supports `✨ SP-CVAE (Edge-Preserving CVAE)`, `🌟 SPA-VAEGAN (Proposed Adversarial)`, `📉 Baseline CVAE`, and `📐 Bicubic Interpolation`, automatically falling back to the strongest verified checkpoint on disk (`checkpoints/sp_cvae_G.pt`).
-- **Overlap-and-Crop Tiled Inference (`app/inference.py`):** Processes arbitrary image resolutions seamlessly using configurable `Tile Size` (32–128 px) and `Halo Padding` (12–48 px) without tile border seams.
-- **Practical Input Sanitization (`app/image_utils.py`):** Handles EXIF orientation correction, RGBA/palette transparency flattening, format checks (JPG/JPEG/PNG $\le$ 10 MB), and safe resolution limits (`512×512` CPU / `1024×1024` GPU).
-- **Demo Mode & PNG Export:** Includes an optional synthetic $4\times$ degradation simulator for side-by-side quality testing and one-click lossless PNG download.
+- **Model selector with automatic fallback:** SPA-VAEGAN, SP-CVAE, Baseline CVAE and Bicubic. If a model's weights are missing, the app falls back to the best checkpoint on disk.
+- **Overlap-and-crop tiled inference (`app/inference.py`):** Configurable tile size (32–128 px) and halo (12–48 px), with no seams.
+- **Input sanitisation (`app/image_utils.py`):** Corrects EXIF orientation, flattens transparency, accepts JPG/PNG up to 10 MB, and caps input size at 512×512 on CPU and 1024×1024 on GPU.
+- **Demo mode and PNG export:** Applies the training degradation before enhancing, and offers a lossless download.
 
-### Verified App Run (`checkpoints/sp_cvae_G.pt` on CPU)
+### Verified App Run (`test.jpg`, CPU)
 
-![ImageEnhance AI Streamlit App running SP-CVAE 4x Super-Resolution](results/figures/app_enhancement_demo.png)
+![Landing page](report/figures/ui_landing.png)
 
-*Screenshot captured from the live Streamlit app (`http://localhost:8501`) loading `checkpoints/sp_cvae_G.pt`. Uploading the 64 X 64 geometric edge test pattern (`app/assets/sample.png`) produces a crisp, anti-aliased 256 X 256 super-resolved output in **714.5 ms** on CPU compared to the pixelated Nearest-Neighbor 4X preview, complete with a lossless PNG download button.*
+![Upload and full 4x enhancement](report/figures/ui_upload_enhance.png)
+
+*512×417 upload enhanced to 2048×1668 in 12.9 s with SPA-VAEGAN on CPU.*
+
+![Demo mode: SPA-VAEGAN vs bicubic](report/figures/ui_demo_compare.png)
+
+*Demo mode (128×104 degraded input): SPA-VAEGAN in 874 ms (left) vs bicubic in 1.3 ms (right).*
+
+> **Deployment note:** With Python 3.14 + Streamlit 1.60 (Starlette 1.10), image requests return HTTP 500 and images appear broken. This is a server-stack bug. The run above used Python 3.13 + Streamlit 1.45.1.
+
+The full write-up is in [`report/SPA-VAEGAN_Project_Report.docx`](report/SPA-VAEGAN_Project_Report.docx).
 
 ---
 
@@ -102,10 +135,12 @@ SPA-VAEGAN/
 ├── configs/
 │   └── default.yaml               # Single source of truth for all paths & hyperparameters
 ├── checkpoints/
-│   └── sp_cvae_G.pt               # Exported SP-CVAE generator weights (~6.79 MB, 20k steps)
+│   ├── sp_cvae_G.pt               # Exported SP-CVAE generator weights (~7 MB, 20k steps)
+│   └── spa_vaegan_G.pt            # Exported SPA-VAEGAN generator weights (~7 MB, 20k steps)
 ├── results/
-│   └── figures/
-│       └── app_enhancement_demo.png # Live Streamlit application screenshot
+│   ├── benchmark.csv              # 2,000-patch benchmark summary
+│   ├── per_image_metrics.csv      # Per-patch metrics (used for bootstrap CIs)
+│   └── figures/                   # Training curves, comparison grid, edge maps, degradation check
 ├── notebooks/                     # Interactive Colab Jupyter Notebooks
 │   ├── SPA_VAEGAN_Complete_Pipeline.ipynb # Unified end-to-end master pipeline
 │   ├── 01_colab_setup_and_data.ipynb      # Hardware check, DIV2K download, patch banks, tests
@@ -156,8 +191,10 @@ SPA-VAEGAN/
 │   ├── PHASE2_BOTTLENECK_PROPOSAL.md
 │   ├── PHASE3_BENCHMARKING_REPORT.md
 │   ├── PHASE4_DEPLOYMENT_GUIDE.md
-│   ├── PROJECT_REPORT.md
-│   └── PRESENTATION_SLIDES_OUTLINE.md
+│   ├── PROJECT_REPORT.md          # Early draft (contains pre-training expected values)
+│   ├── PRESENTATION_SLIDES_OUTLINE.md
+│   ├── SPA-VAEGAN_Project_Report.docx # Final report with measured results
+│   └── figures/                   # App screenshots, diagrams, demo-image comparison
 └── tests/
     ├── __init__.py
     └── test_shapes.py             # Automated unit tests (shapes, degradation, isolation, SP-CVAE)
